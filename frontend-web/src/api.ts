@@ -1,0 +1,138 @@
+import { UserProfile, DailyLog, PeriodLog, DashboardState, InsightsData, Restroom } from './types';
+
+const TOKEN_KEY = 'godiva_jwt_token';
+
+export const authStorage = {
+  setToken: (token: string) => localStorage.setItem(TOKEN_KEY, token),
+  getToken: () => localStorage.getItem(TOKEN_KEY),
+  removeToken: () => localStorage.removeItem(TOKEN_KEY),
+  isLoggedIn: () => !!localStorage.getItem(TOKEN_KEY),
+};
+
+async function apiFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const token = authStorage.getToken();
+  
+  const headers = new Headers(options.headers || {});
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  
+  // If request contains body and isn't FormData, default to application/json
+  if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(endpoint, {
+    ...options,
+    headers,
+  });
+
+  if (!response.ok) {
+    let errorDetail = 'API Request Failed';
+    try {
+      const errJson = await response.json();
+      errorDetail = errJson.detail || errorDetail;
+    } catch {
+      // ignore
+    }
+    
+    if (response.status === 401) {
+      authStorage.removeToken();
+      // Optionally trigger reload or redirect in frontend shell
+    }
+    
+    throw new Error(errorDetail);
+  }
+
+  if (response.status === 204) {
+    return {} as T;
+  }
+
+  return response.json() as Promise<T>;
+}
+
+export const api = {
+  // Auth
+  register: async (username: string, password: string): Promise<any> => {
+    return apiFetch<any>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+  },
+
+  login: async (username: string, password: string): Promise<{ access_token: string; token_type: string }> => {
+    const data = await apiFetch<{ access_token: string; token_type: string }>('/api/auth/login-json', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+    authStorage.setToken(data.access_token);
+    return data;
+  },
+
+  logout: () => {
+    authStorage.removeToken();
+  },
+
+  // Profile (Onboarding)
+  getProfile: async (): Promise<UserProfile> => {
+    return apiFetch<UserProfile>('/api/profile');
+  },
+
+  saveProfile: async (profile: UserProfile): Promise<UserProfile> => {
+    return apiFetch<UserProfile>('/api/profile', {
+      method: 'POST',
+      body: JSON.stringify(profile),
+    });
+  },
+
+  // Dashboard
+  getDashboard: async (today: string): Promise<DashboardState> => {
+    return apiFetch<DashboardState>(`/api/dashboard?today=${today}`);
+  },
+
+  // Trackers
+  getDailyLog: async (date: string): Promise<DailyLog> => {
+    return apiFetch<DailyLog>(`/api/tracker/today?date=${date}`);
+  },
+
+  saveDailyLog: async (log: Omit<DailyLog, 'id' | 'user_id'>): Promise<DailyLog> => {
+    return apiFetch<DailyLog>('/api/tracker/log', {
+      method: 'POST',
+      body: JSON.stringify(log),
+    });
+  },
+
+  getPeriods: async (): Promise<PeriodLog[]> => {
+    return apiFetch<PeriodLog[]>('/api/tracker/periods');
+  },
+
+  addPeriod: async (start_date: string, end_date: string | null = null): Promise<PeriodLog> => {
+    return apiFetch<PeriodLog>('/api/tracker/period', {
+      method: 'POST',
+      body: JSON.stringify({ start_date, end_date }),
+    });
+  },
+
+  updatePeriod: async (id: number, start_date: string, end_date: string | null): Promise<PeriodLog> => {
+    return apiFetch<PeriodLog>(`/api/tracker/period/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ start_date, end_date }),
+    });
+  },
+
+  deletePeriod: async (id: number): Promise<void> => {
+    return apiFetch<void>(`/api/tracker/period/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Restrooms
+  getRestrooms: async (lat: number = 28.6304, lng: number = 77.2177): Promise<Restroom[]> => {
+    return apiFetch<Restroom[]>(`/api/restrooms?lat=${lat}&lng=${lng}`);
+  },
+
+  // Insights
+  getInsights: async (): Promise<InsightsData> => {
+    return apiFetch<InsightsData>('/api/insights');
+  },
+};
